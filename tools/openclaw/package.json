@@ -22,6 +22,7 @@
     "passport-transcript.mjs",
     "valet-context.mjs",
     "valet-media.mjs",
+    "valet-device.mjs",
     "valet-book-tools.mjs",
     "doctor.mjs",
     "manage-plugin.py",

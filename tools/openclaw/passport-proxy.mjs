@@ -3,6 +3,7 @@ import {bookLaunches, speechPcm, createSpeechFramer, openaiSpeechStream} from '.
 import {isIP} from 'node:net';
 import {validateContext, bookPrompt} from './valet-context.mjs';
 import {BOOK_TOOLS_CAP, bookRegistry, createBookChannel} from './valet-book-tools.mjs';
+import {deviceRegistry} from './valet-device.mjs';
 import {createPassportRelayOutput} from './passport-relay.mjs';
 import {PASSPORT_PATH, PASSPORT_PROTOCOL, PASSPORT_PROVIDER} from './passport-plugin.mjs';
 
@@ -23,12 +24,12 @@ export function forwardedAddress(req) {
 }
 
 const SPEECH_LEAD_FRAMES = 4;   // 320 ms sent ahead of real time
-export function createPassportConnection({sendUpstream, sendClient, close, now, schedule, cancel, synthesizeSpeech, books = bookRegistry}) {
+export function createPassportConnection({sendUpstream, sendClient, close, now, schedule, cancel, synthesizeSpeech, books = bookRegistry, devices = deviceRegistry}) {
     let phase = 'challenge', connectId, createId, sessionId, ima = false, closed = false;
     let downstreamSequence = 0, upstreamSequence;
     let cancellingOutput = false;
     const requests = new Map();
-    let deviceIdentity, bookFeature = false, speechFeature = false, talkAllowed = false, reading = null, launchRef;
+    let deviceIdentity, deviceFamily, bookFeature = false, speechFeature = false, talkAllowed = false, reading = null, launchRef;
     let bookToolsFeature = false, bookChannel = null;
     // Book tools follow the selected book session: the assistant can search / read only the book this device chose.
     function selectBookChannel() {
@@ -121,6 +122,7 @@ export function createPassportConnection({sendUpstream, sendClient, close, now, 
                     !params.auth?.deviceToken && !params.auth?.bootstrapToken && !params.auth?.token)
                     throw new Error('Passport requires native signed device authentication');
                 deviceIdentity = params.device.id;
+                deviceFamily = params.client.deviceFamily;
                 bookFeature = params.caps?.includes('valet-book-context-v1') === true;
                 speechFeature = params.caps?.includes('valet-ask-speech-v1') === true;
                 bookToolsFeature = bookFeature && params.caps?.includes(BOOK_TOOLS_CAP) === true;
@@ -132,6 +134,11 @@ export function createPassportConnection({sendUpstream, sendClient, close, now, 
             }
             if (speechFeature && frame.id.startsWith('valet-tts-')) return reject(frame.id, 'Reserved request identity');
             if (phase !== 'ready') throw new Error('Passport device is not authenticated');
+            if (frame.method === 'valet.device.set') {   // city and UTC offset for the per-turn device context
+                if (!devices.set(deviceIdentity, frame.params)) return reject(frame.id, 'Invalid device facts');
+                emit({type: 'res', id: frame.id, ok: true, payload: {}});
+                return;
+            }
             if (frame.method === 'valet.speech.cancel') {
                 if (!speechFeature) return reject(frame.id, 'Speech was not negotiated');
                 cancelSpeech(); emit({type:'res',id:frame.id,ok:true,payload:{}}); return;
@@ -238,11 +245,12 @@ export function createPassportConnection({sendUpstream, sendClient, close, now, 
                 connectId = undefined;
                 if (!frame.ok) { emit(frame); return stop('Native gateway device authentication failed'); }
                 phase = 'ready';
+                devices.connect(deviceIdentity, deviceFamily);   // signed by the gateway now: safe to remember
                 talkAllowed = frame.payload?.auth?.scopes?.some(s => ['operator.talk','operator.admin'].includes(s)) === true;
                 const upstreamLimit = frame.payload?.policy?.maxPayload;
                 const maxPayload = Number.isSafeInteger(upstreamLimit) && upstreamLimit > 0 ?
                     Math.min(upstreamLimit, MAX_FRAME_BYTES) : MAX_FRAME_BYTES;
-                frame = {...frame, payload: {...frame.payload, passportProtocol: PASSPORT_PROTOCOL, passportAsk: true, ...(bookFeature ? {valetBookContext: 1, valetBookLive: true} : {}), ...(speechFeature ? {valetAskSpeech:1} : {}),
+                frame = {...frame, payload: {...frame.payload, passportProtocol: PASSPORT_PROTOCOL, passportAsk: true, ...(bookFeature ? {valetBookContext: 1, valetBookLive: true} : {}), ...(speechFeature ? {valetAskSpeech:1} : {}), valetDeviceContext: 1,
                     ...(bookToolsFeature ? {valetBookTools: 1} : {}),
                     policy: {...frame.payload?.policy, maxPayload}}};
             }

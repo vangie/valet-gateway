@@ -3,6 +3,7 @@ import WebSocket, {WebSocketServer} from 'ws';
 import {createPassportProvider, PASSPORT_PATH, PASSPORT_PROTOCOL} from './passport-plugin.mjs';
 import {createPassportTransport} from './passport-proxy.mjs';
 import {registerPassportTranscripts} from './passport-transcript.mjs';
+import {registerDeviceContext} from './valet-device.mjs';
 import {BOOK_READ, BOOK_SEARCH, bookRegistry, createBookTools} from './valet-book-tools.mjs';
 
 export default {
@@ -17,6 +18,8 @@ export default {
         api.registerRealtimeVoiceProvider(createPassportProvider(getRealtimeVoiceProvider, upstreamId,
             event => api.logger.info(`Passport realtime diagnostic ${JSON.stringify(event)}`)));
         registerPassportTranscripts(api);
+        // Which device, which city, what local time: one line in front of every passport turn.
+        registerDeviceContext(api);
         // Search / read the book the user is reading, only in that device's book session while it is online.
         if (typeof api.registerTool === 'function')
             api.registerTool(ctx => createBookTools(ctx), {names: [BOOK_SEARCH, BOOK_READ], workspaceAccess: false});
