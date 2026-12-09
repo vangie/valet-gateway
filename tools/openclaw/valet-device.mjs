@@ -3,14 +3,14 @@
 // where the user was, and called a Valet e-ink device an AI Passport badge).
 //
 // The device reports its family when it connects, and with `valet.device.set` its own description (the
-// client's words win: the badge and the e-ink reader are both "Valet" now), its city and UTC offset;
+// client's words win), its city and UTC offset;
 // a before_prompt_build hook turns that into one line of per-turn context. The line is not written to
 // the stored history and comes after the cached part of the prompt.
 
 // Only used when the device does not describe itself.
 const FAMILIES = {
-    'e-ink4-plus': 'Valet 墨水屏阅读器',
-    'ai-passport': 'Valet 工牌'
+    'e-ink4-plus': '墨水屏阅读器',
+    'ai-passport': '工牌'
 };
 const MAX_DESCRIPTION = 160;
 const MAX_DEVICES = 64;
