@@ -24,6 +24,15 @@ export function forwardedAddress(req) {
 }
 
 const SPEECH_LEAD_FRAMES = 4;   // 320 ms sent ahead of real time
+// Is this chat.history message the answer that ends its run? Same rule as OpenClaw's chat UI: a Codex-mirrored
+// message only with __openclaw.runTerminal, other messages on stop/end_turn; commentary ("我查一下……") never
+// (user 2026-12-10: asked for tomorrow's weather, heard only the progress note). Firmware: valet_wire ReplyEnd.
+export function isRunEnd(message) {
+    if (message?.role !== 'assistant' || !['stop', 'end_turn'].includes(message.stopReason) || message.phase === 'commentary') return false;
+    const meta = message.__openclaw ?? {};
+    if (typeof meta.mirrorIdentity === 'string' && meta.mirrorIdentity.includes(':commentary:')) return false;
+    return meta.runTerminal === true || meta.mirrorOrigin !== 'codex-app-server';
+}
 export function createPassportConnection({sendUpstream, sendClient, close, now, schedule, cancel, synthesizeSpeech, recordSpeech, books = bookRegistry, devices = deviceRegistry}) {
     let phase = 'challenge', connectId, createId, sessionId, ima = false, closed = false;
     let downstreamSequence = 0, upstreamSequence;
@@ -234,7 +243,7 @@ export function createPassportConnection({sendUpstream, sendClient, close, now, 
             if (frame.type === 'event' && frame.event === 'chat') rememberReply(frame.payload);
             if (frame.type === 'res' && requests.get(frame.id)?.method === 'chat.history' && frame.ok) {
                 const key = requests.get(frame.id).key;
-                for (const message of frame.payload?.messages ?? []) if (message.role === 'assistant' && ['stop','end_turn'].includes(message.stopReason))
+                for (const message of frame.payload?.messages ?? []) if (isRunEnd(message))
                     rememberReply({sessionKey:key, state:'final', runId:message.__openclaw?.runId, message});
             }
             if (frame.type === 'event' && frame.seq !== undefined) {

@@ -45,6 +45,16 @@ await new Promise(r=>setTimeout(r,20));assert(received.some(f=>f.event==='valet.
 s.client({type:'req',id:'cancel',method:'valet.speech.cancel',params:{}});const count=received.filter(f=>f.event==='valet.speech').length;
 await new Promise(r=>setTimeout(r,100));assert.equal(received.filter(f=>f.event==='valet.speech').length,count);s.upstream({type:'res',id:internal.id,ok:true,payload:{audioBase64:pcm.toString('base64'),outputFormat:'pcm_24000'}});
 assert(!received.some(f=>f.id===internal.id));s.stop('done');
+// Codex turn with a progress note and a tool call before the answer: speech reads the answer, not the note
+{const h=createPassportConnection({sendUpstream:f=>sent.push(f),sendClient:f=>received.push(f),close:()=>{}});
+h.upstream({type:'event',event:'connect.challenge'});h.client({type:'req',id:'auth',method:'connect',params:{client:{deviceFamily:'e-ink4-plus'},device:{id:identity,signature:'proof',publicKey:'public'},auth:{deviceToken:'token'},role:'operator',caps:['valet-ask-speech-v1']}});h.upstream({type:'res',id:'auth',ok:true,payload:{policy:{maxPayload:660000},auth:{scopes:['operator.talk']}}});
+const codex=(id,stopReason,text,extra={})=>({role:'assistant',stopReason,content:[{type:'text',text}],__openclaw:{mirrorIdentity:id,runId:'run-w',mirrorOrigin:'codex-app-server',...extra}});
+h.client({type:'req',id:'hist-1',method:'chat.history',params:{sessionKey:key,limit:8}});
+h.upstream({type:'res',id:'hist-1',ok:true,payload:{messages:[codex('t:commentary:msg_1','stop','我查一下上海明天的天气。'),codex('t:tool:1:call','toolUse','')]}});
+h.client({type:'req',id:'speak-early',method:'valet.speech.start',params:{runId:'run-w',sessionKey:key}});assert.equal(received.at(-1).ok,false);
+h.client({type:'req',id:'hist-2',method:'chat.history',params:{sessionKey:key,limit:8}});
+h.upstream({type:'res',id:'hist-2',ok:true,payload:{messages:[codex('t:commentary:msg_1','stop','我查一下上海明天的天气。'),codex('t:tool:1:call','toolUse',''),codex('t:assistant','stop','上海明天5到10℃。',{runTerminal:true})]}});
+h.client({type:'req',id:'speak-w',method:'valet.speech.start',params:{runId:'run-w',sessionKey:key}});assert.equal(sent.at(-1).params.text,'上海明天5到10℃。');h.stop('done');}
 console.log('Valet media: book model resolution/persona/tool context, ffmpeg, IMA, reply ownership, paced speech/cancel PASS');
 
 process.env.VALET_TEST_SPEECH_KEY='private-fixture';
