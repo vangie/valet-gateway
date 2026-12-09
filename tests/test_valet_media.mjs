@@ -53,6 +53,9 @@ const raw=await openaiSpeech('答案',{apiKeyEnv:'VALET_TEST_SPEECH_KEY'},{fetch
     speechRequest={url,options};return new Response(Buffer.alloc(960));
 }});
 assert.equal(raw.length,960);assert.equal(JSON.parse(speechRequest.options.body).response_format,'pcm');
+assert.match(JSON.parse(speechRequest.options.body).instructions,/普通话/);   // Chinese text gets the Mandarin instruction
+await openaiSpeech('answer',{apiKeyEnv:'VALET_TEST_SPEECH_KEY'},{fetchImpl:async(url,options)=>{speechRequest={url,options};return new Response(Buffer.alloc(2));}});
+assert.equal(JSON.parse(speechRequest.options.body).instructions,undefined);
 assert.equal(speechRequest.options.headers.Authorization,'Bearer private-fixture');
 await assert.rejects(openaiSpeech('答案',{apiKeyEnv:'VALET_TEST_SPEECH_KEY',url:'http://bad'}));
 // Streaming: pieces come out as the response arrives, odd byte splits are re-joined, and the

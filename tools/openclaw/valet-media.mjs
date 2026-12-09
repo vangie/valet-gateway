@@ -68,6 +68,8 @@ export async function* speechFrames(pcm) {
     yield* framer.push(pcm); yield* framer.flush();
 }
 
+export const MANDARIN_INSTRUCTIONS = '用自然、地道的标准普通话朗读，像中国大陆的播音员，语气亲切，不要带外国口音。';
+
 // OpenAI streams the PCM while it is still generating: hand each piece on as it arrives, so the
 // device starts speaking after the first ~0.5 s instead of after the whole answer (user 2026-12-09).
 export async function* openaiSpeechStream(text, config, options = {}) {
@@ -105,8 +107,11 @@ async function openaiSpeechResponse(text, config, {signal, fetchImpl = fetch} = 
     if (url.protocol!=='https:' || /\s/.test(config.url ?? '') || url.username || url.password || url.search || url.hash) throw Error('Speech requires credential-free HTTPS');
     const model=config.model ?? 'gpt-4o-mini-tts', voice=config.voice ?? 'coral';
     if ([model,voice].some(x=>typeof x!=='string'||!x||x.length>128||/\s/.test(x))) throw Error('Invalid speech model or voice');
+    // OpenAI's voices read Chinese with a foreign accent unless told otherwise (user 2026-12-09: 「洋腔洋调」).
+    const instructions = config.instructions ?? (/[\u3400-\u9fff]/.test(text) ? MANDARIN_INSTRUCTIONS : undefined);
+    if (instructions !== undefined && (typeof instructions !== 'string' || instructions.length > 1000)) throw Error('Invalid speech instructions');
     const response = await fetchImpl(url,{method:'POST',redirect:'error',signal:AbortSignal.any([AbortSignal.timeout(60000),...(signal?[signal]:[])]),
-        headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({input:text,model,voice,response_format:'pcm'})});
+        headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({input:text,model,voice,response_format:'pcm',...(instructions ? {instructions} : {})})});
     if (!response.ok) { await response.body?.cancel(); throw Error('OpenAI speech request failed; check credentials and model'); }
     return response;
 }
