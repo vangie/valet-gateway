@@ -18,7 +18,9 @@ export function createPassportTranscripts({now = Date.now} = {}) {
         const runId = validId(context.runId) ? context.runId : undefined;
         if (!validId(requestId) && !validId(runId)) return;
         if (typeof event.prompt !== 'string') return;
-        const match = event.prompt.match(/^(?:\[[^\n]+\] )?\[Audio\]\n(User text:\n\[media attached: media:\/\/inbound\/passport---[A-Za-z0-9_-]+\.wav\]\n)?Transcript:\n([^]*?)(?=\n\n\[|$)/);
+        // OpenClaw 2026.11 puts its context block (and a sender line) before the [Audio] block, and Valet
+        // devices upload their clips as valet---<id>.wav: take the [Audio] block that starts a line.
+        const match = event.prompt.match(/(?:^|\n)(?:\[[^\n]+\] )?\[Audio\]\n(User text:\n\[media attached: media:\/\/inbound\/(?:passport|valet)---[A-Za-z0-9_-]+\.wav\]\n)?Transcript:\n([^]*?)(?=\n\n\[|$)/);
         if (!match) return;
         if (event.currentUserMessage === undefined && (!match[1] || !runId)) return;
         const source = match[2].trim();

@@ -26,6 +26,15 @@ for (const candidate of [
     transcripts.capture(candidate, {...transcriptContext, runId: 'run-2'});
     assert.equal(transcripts.lookup({...transcriptParams, runId: 'run-2', requestId: 'clip-2'}), undefined);
 }
+// OpenClaw 2026.11 prompt for a Valet voice clip: context block and sender line first, clip named valet---<id>.wav
+transcripts.capture({currentUserMessageId: 'clip-v:user', prompt: '[OpenClaw conversation info: sender={"id":"gateway-owner"}]\n' +
+    'Conversation info: ⟦openclaw:ctx⟧\n```json\n{"source_modality":"audio"}\n```\n\n[user sender={"id":"gateway-owner"}]\n' +
+    '[Audio]\nUser text:\n[media attached: media://inbound/valet---e9f89d03-bcf8-4729-a9d9-aa1cd9c4224b.wav]\nTranscript:\n嗯,明天的天气怎么样'},
+    {...transcriptContext, runId: 'run-v'});
+assert.equal(transcripts.lookup({...transcriptParams, runId: 'run-v', requestId: 'clip-v'}), '嗯,明天的天气怎么样');
+transcripts.capture({currentUserMessageId: 'clip-x:user', prompt: '[Audio]\nUser text:\n[media attached: media://inbound/other---abc.wav]\nTranscript:\nno'},
+    {...transcriptContext, runId: 'run-x'});
+assert.equal(transcripts.lookup({...transcriptParams, runId: 'run-x', requestId: 'clip-x'}), undefined);
 transcriptClock = 10 * 60 * 1000;
 assert.equal(transcripts.lookup(transcriptParams), undefined);
 transcripts.capture({...transcriptEvent, prompt: '[Audio]\nTranscript:\n' + '春'.repeat(300)}, transcriptContext);
