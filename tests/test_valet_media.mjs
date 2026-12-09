@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createBookLaunches, bookLaunches, speechPcm, speechFrames,openaiSpeech} from '../tools/openclaw/valet-media.mjs';
+import {createBookLaunches, bookLaunches, speechPcm, speechFrames,openaiSpeech,openaiSpeechStream,createSpeechFramer} from '../tools/openclaw/valet-media.mjs';
 import {createPassportProvider} from '../tools/openclaw/passport-plugin.mjs';
 import {createPassportConnection} from '../tools/openclaw/passport-proxy.mjs';
 import {decodeIma} from '../tools/openclaw/passport-ima.mjs';
@@ -55,6 +55,31 @@ const raw=await openaiSpeech('答案',{apiKeyEnv:'VALET_TEST_SPEECH_KEY'},{fetch
 assert.equal(raw.length,960);assert.equal(JSON.parse(speechRequest.options.body).response_format,'pcm');
 assert.equal(speechRequest.options.headers.Authorization,'Bearer private-fixture');
 await assert.rejects(openaiSpeech('答案',{apiKeyEnv:'VALET_TEST_SPEECH_KEY',url:'http://bad'}));
+// Streaming: pieces come out as the response arrives, odd byte splits are re-joined, and the
+// frames match framing the whole answer at once.
+const pieces=[Buffer.alloc(1001,1),Buffer.alloc(3000,2),Buffer.alloc(4679,3)];
+const body=new ReadableStream({start(c){for(const x of pieces)c.enqueue(new Uint8Array(x));c.close();}});
+const got=[];for await(const x of openaiSpeechStream('答案',{apiKeyEnv:'VALET_TEST_SPEECH_KEY'},{fetchImpl:async()=>new Response(body)}))got.push(x);
+assert.ok(got.length>=2);assert.ok(got.every(x=>x.length%2===0));
+const whole=Buffer.concat(pieces);assert.deepEqual(Buffer.concat(got),whole);
+const framer=createSpeechFramer();const streamed=[];for(const x of got)streamed.push(...framer.push(x));streamed.push(...framer.flush());
+const once=[];for await(const f of speechFrames(whole))once.push(f);
+assert.deepEqual(streamed,once);assert.equal(once.length,3);
+// Delivery starts with the first generated piece, before generation has finished.
+{
+    let open;const gate=new Promise(r=>open=r);const out=[];
+    const v=createPassportConnection({sendUpstream:()=>{},sendClient:f=>out.push(f),close:()=>{},
+        synthesizeSpeech:async function*(){yield Buffer.alloc(8000);await gate;yield Buffer.alloc(8000);}});
+    v.upstream({type:'event',event:'connect.challenge'});v.client({type:'req',id:'auth',method:'connect',params:{client:{deviceFamily:'e-ink4-plus'},device:{id:identity,signature:'proof',publicKey:'public'},auth:{deviceToken:'token'},role:'operator',caps:['valet-ask-speech-v1']}});v.upstream({type:'res',id:'auth',ok:true,payload:{policy:{maxPayload:660000},auth:{scopes:['operator.talk']}}});
+    v.upstream({type:'event',event:'chat',payload:{sessionKey:key,runId:'run-s',state:'final',message:{content:[{type:'text',text:'流式'}]}}});
+    v.client({type:'req',id:'speak',method:'valet.speech.start',params:{runId:'run-s',sessionKey:key}});
+    await new Promise(r=>setTimeout(r,30));
+    const speech=()=>out.filter(f=>f.event==='valet.speech').map(f=>f.payload.type);
+    assert.deepEqual(speech().slice(0,3),['start','audio','audio']);assert(!speech().includes('done'));
+    open();await new Promise(r=>setTimeout(r,600));
+    assert.equal(speech().at(-1),'done');assert.equal(speech().filter(t=>t==='audio').length,5);   // 16000 bytes = 4 frames + tail
+    v.stop('done');
+}
 delete process.env.VALET_TEST_SPEECH_KEY;
 
 const preserved=bookLaunches.issue(context);

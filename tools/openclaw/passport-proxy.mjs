@@ -1,5 +1,5 @@
 import {randomBytes} from 'node:crypto';
-import {bookLaunches, speechPcm, speechFrames, openaiSpeech} from './valet-media.mjs';
+import {bookLaunches, speechPcm, createSpeechFramer, openaiSpeechStream} from './valet-media.mjs';
 import {isIP} from 'node:net';
 import {validateContext, bookPrompt} from './valet-context.mjs';
 import {BOOK_TOOLS_CAP, bookRegistry, createBookChannel} from './valet-book-tools.mjs';
@@ -22,6 +22,7 @@ export function forwardedAddress(req) {
     return address && isIP(address) && address !== '::1' && !address.startsWith('127.') ? address : '192.0.2.1';
 }
 
+const SPEECH_LEAD_FRAMES = 4;   // 320 ms sent ahead of real time
 export function createPassportConnection({sendUpstream, sendClient, close, now, schedule, cancel, synthesizeSpeech, books = bookRegistry}) {
     let phase = 'challenge', connectId, createId, sessionId, ima = false, closed = false;
     let downstreamSequence = 0, upstreamSequence;
@@ -45,15 +46,28 @@ export function createPassportConnection({sendUpstream, sendClient, close, now, 
             emit({type:'event', event:'valet.speech', payload:{runId:pending.run, sessionKey:pending.key, ...payload}}); };
         try {
             if (!frame.ok) throw Error('The configured Talk TTS provider is unavailable');
-            const pcm = pending.text && synthesizeSpeech ? await synthesizeSpeech(pending.text,controller.signal) :
-                await speechPcm(frame.payload?.audioBase64, frame.payload?.outputFormat, {signal:controller.signal});
-            if (controller.signal.aborted) return;
-            event({type:'start', sampleRate:24000});
-            for await (const chunk of speechFrames(pcm)) {
-                if (controller.signal.aborted || closed) break;
-                event(chunk);
-                await new Promise(resolve => setTimeout(resolve, 80));
+            // synthesizeSpeech gives PCM as it is generated (async iterable) or all at once (Buffer).
+            let source = pending.text && synthesizeSpeech ? synthesizeSpeech(pending.text,controller.signal) :
+                speechPcm(frame.payload?.audioBase64, frame.payload?.outputFormat, {signal:controller.signal});
+            if (typeof source?.then === 'function') source = [await source];
+            const framer = createSpeechFramer();
+            // Real-time pacing with a few frames of lead, so network jitter does not starve the speaker.
+            let started = 0, sent = 0;
+            const send = async frames => {
+                for (const chunk of frames) {
+                    if (controller.signal.aborted || closed) return false;
+                    if (!started) { started = (now ?? Date.now)(); event({type:'start', sampleRate:24000}); }
+                    event(chunk); sent++;
+                    const wait = started + (sent - SPEECH_LEAD_FRAMES) * 80 - (now ?? Date.now)();
+                    if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+                }
+                return true;
+            };
+            for await (const pcm of source) {
+                if (controller.signal.aborted || closed || !await send(framer.push(pcm))) return;
             }
+            if (!await send(framer.flush())) return;
+            if (!started) throw Error('Empty speech audio');
             event({type:'done'});
         } catch { event({type:'error', message:'Configure a working Talk TTS provider and ffmpeg on the gateway'}); }
         finally { if (speechJob === controller) speechJob = null; }
@@ -302,7 +316,7 @@ export function createPassportTransport({WebSocket, WebSocketServer, config, max
                 sendUpstream: frame => send(upstream, frame),
                 sendClient: frame => send(downstream, frame),
                 close: stop,
-                ...(speech?.provider === 'openai' ? {synthesizeSpeech:(text,signal)=>openaiSpeech(text,speech,{signal})} : {})
+                ...(speech?.provider === 'openai' ? {synthesizeSpeech:(text,signal)=>openaiSpeechStream(text,speech,{signal})} : {})
             });
             connections.add(stop);
             deadline = setTimeout(() => stop('Passport native device authentication timed out'), 30000);

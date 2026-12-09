@@ -45,15 +45,49 @@ export function speechPcm(encoded, format, {spawnProcess = spawn, signal} = {}) 
         process.stdin.end(audio);
     });
 }
+// 80 ms device frames (3840 bytes of 24 kHz PCM16) from PCM that arrives in pieces of any size;
+// one IMA state and sequence across the whole answer.
+export function createSpeechFramer() {
+    const state = {index:0}; let sequence = 0, rest = Buffer.alloc(0);
+    const frame = pcm => ({type:'audio', audioBase64:'passport-ima:' + encodeIma(pcm, state).toString('base64'), sequence:++sequence});
+    return {
+        push(chunk) {
+            rest = rest.length ? Buffer.concat([rest, chunk]) : Buffer.from(chunk);
+            const out = [];
+            while (rest.length >= 3840) { out.push(frame(rest.subarray(0, 3840))); rest = rest.subarray(3840); }
+            return out;
+        },
+        flush() {
+            const tail = rest.subarray(0, rest.length - rest.length % 2); rest = Buffer.alloc(0);
+            return tail.length ? [frame(tail)] : [];
+        }
+    };
+}
 export async function* speechFrames(pcm) {
-    const state = {index:0}; let sequence = 0;
-    for (let offset = 0; offset < pcm.length; offset += 3840) {
-        const encoded = encodeIma(pcm.subarray(offset, offset + 3840), state);
-        yield {type:'audio', audioBase64:'passport-ima:' + encoded.toString('base64'), sequence:++sequence};
-    }
+    const framer = createSpeechFramer();
+    yield* framer.push(pcm); yield* framer.flush();
 }
 
-export async function openaiSpeech(text, config, {signal, fetchImpl = fetch} = {}) {
+// OpenAI streams the PCM while it is still generating: hand each piece on as it arrives, so the
+// device starts speaking after the first ~0.5 s instead of after the whole answer (user 2026-12-09).
+export async function* openaiSpeechStream(text, config, options = {}) {
+    const response = await openaiSpeechResponse(text, config, options);
+    let length = 0, odd = null;
+    for await (let chunk of response.body) {
+        chunk = Buffer.from(chunk);
+        length += chunk.length; if (length > 24000*2*120) throw Error('Speech exceeds device limit');
+        if (odd) { chunk = Buffer.concat([odd, chunk]); odd = null; }
+        if (chunk.length % 2) { odd = chunk.subarray(chunk.length - 1); chunk = chunk.subarray(0, chunk.length - 1); }
+        if (chunk.length) yield chunk;
+    }
+    if (!length || length % 2) throw Error('Invalid OpenAI PCM speech');
+}
+export async function openaiSpeech(text, config, options = {}) {
+    const chunks = [];
+    for await (const chunk of openaiSpeechStream(text, config, options)) chunks.push(chunk);
+    return Buffer.concat(chunks);
+}
+async function openaiSpeechResponse(text, config, {signal, fetchImpl = fetch} = {}) {
     if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text)>4096) throw Error('Invalid speech text');
     const {lstat,readFile} = await import('node:fs/promises');
     const {homedir} = await import('node:os');
@@ -74,8 +108,5 @@ export async function openaiSpeech(text, config, {signal, fetchImpl = fetch} = {
     const response = await fetchImpl(url,{method:'POST',redirect:'error',signal:AbortSignal.any([AbortSignal.timeout(60000),...(signal?[signal]:[])]),
         headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({input:text,model,voice,response_format:'pcm'})});
     if (!response.ok) { await response.body?.cancel(); throw Error('OpenAI speech request failed; check credentials and model'); }
-    const chunks=[];let length=0;
-    for await(const chunk of response.body) { length+=chunk.length; if(length>24000*2*120) { throw Error('Speech exceeds device limit'); } chunks.push(chunk); }
-    if(!length||length%2)throw Error('Invalid OpenAI PCM speech');
-    return Buffer.concat(chunks);
+    return response;
 }
