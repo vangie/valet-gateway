@@ -2,14 +2,17 @@
 // is, the city it is in and the local time there (user 2026-12-09: the assistant said it did not know
 // where the user was, and called a Valet e-ink device an AI Passport badge).
 //
-// The device reports its family when it connects and its city / UTC offset with `valet.device.set`;
+// The device reports its family when it connects, and with `valet.device.set` its own description (the
+// client's words win: the badge and the e-ink reader are both "Valet" now), its city and UTC offset;
 // a before_prompt_build hook turns that into one line of per-turn context. The line is not written to
 // the stored history and comes after the cached part of the prompt.
 
+// Only used when the device does not describe itself.
 const FAMILIES = {
-    'e-ink4-plus': 'Valet 墨水屏随身设备（按住侧键语音提问，回答显示在墨水屏上，也可以念出来）',
-    'ai-passport': 'AI Passport 工牌（挂在胸前，语音对话）'
+    'e-ink4-plus': 'Valet 墨水屏阅读器',
+    'ai-passport': 'Valet 工牌'
 };
+const MAX_DESCRIPTION = 160;
 const MAX_DEVICES = 64;
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -24,10 +27,15 @@ export function createDeviceRegistry({now = Date.now} = {}) {
         connect(id, family) {
             if (typeof id === 'string' && id && FAMILIES[family]) touch(id, {family});
         },
-        // {city, citySource: 'auto'|'manual', utcOffsetMinutes}; false when the values are not acceptable.
+        // {description, city, citySource: 'auto'|'manual', utcOffsetMinutes}; false when a value is not acceptable.
         set(id, params) {
             if (typeof id !== 'string' || !id || !params || typeof params !== 'object') return false;
             const patch = {};
+            if (params.description !== undefined) {
+                const text = params.description;
+                if (typeof text !== 'string' || [...text].length > MAX_DESCRIPTION || /[\u0000-\u001f\u007f\[\]<>]/.test(text)) return false;
+                patch.description = text.trim() || undefined;
+            }
             if (params.city !== undefined) {
                 const city = params.city;
                 if (typeof city !== 'string' || [...city].length > 24 || /[\u0000-\u001f\u007f\[\]<>]/.test(city)) return false;
@@ -67,7 +75,7 @@ export function deviceContext(sessionKey, {registry = deviceRegistry, now = Date
     const id = deviceIdFromSession(sessionKey);
     const device = id && registry.get(id);
     if (!device?.family) return undefined;
-    const parts = [`主人现在用的是${FAMILIES[device.family]}`];
+    const parts = [`主人现在用的是${device.description || FAMILIES[device.family]}`];
     if (device.city) parts.push(`所在城市：${device.city}（${device.citySource === 'manual' ? '主人在设备上设定的' : '设备按网络位置自动定位'}）`);
     else parts.push('所在城市：设备还没定位到，需要时问主人');
     if (device.utcOffsetMinutes !== undefined) parts.push(`当地时间：${localTime(now(), device.utcOffsetMinutes)}`);
