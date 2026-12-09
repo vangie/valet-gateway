@@ -115,3 +115,27 @@ async function openaiSpeechResponse(text, config, {signal, fetchImpl = fetch} = 
     if (!response.ok) { await response.body?.cancel(); throw Error('OpenAI speech request failed; check credentials and model'); }
     return response;
 }
+
+// Debugging aid (speech.recordDir in the plugin config): keep what the device was sent — the text and
+// the 24 kHz PCM as WAV — for the last 10 answers. Added 2026-12-09: the user heard English speech
+// while the answer text was Chinese, and nothing on the gateway showed what had been sent.
+export async function recordSpeechFile(dir, {runId, text, pcm}) {
+    try {
+        const {mkdir, writeFile, readdir, rm} = await import('node:fs/promises');
+        const {homedir} = await import('node:os');
+        const path = await import('node:path');
+        const root = dir.replace(/^~(?=\/)/, homedir());
+        await mkdir(root, {recursive: true, mode: 0o700});
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const base = path.join(root, `${stamp}-${String(runId).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}`);
+        const head = Buffer.alloc(44);
+        head.write('RIFF'); head.writeUInt32LE(36 + pcm.length, 4); head.write('WAVEfmt ', 8); head.writeUInt32LE(16, 16);
+        head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22); head.writeUInt32LE(24000, 24); head.writeUInt32LE(48000, 28);
+        head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write('data', 36); head.writeUInt32LE(pcm.length, 40);
+        await writeFile(base + '.wav', Buffer.concat([head, pcm]), {mode: 0o600});
+        await writeFile(base + '.txt', String(text ?? ''), {mode: 0o600});
+        const files = (await readdir(root)).filter(f => f.endsWith('.wav')).sort();
+        for (const old of files.slice(0, Math.max(0, files.length - 10)))
+            await Promise.all([rm(path.join(root, old), {force: true}), rm(path.join(root, old.replace(/\.wav$/, '.txt')), {force: true})]);
+    } catch {}
+}

@@ -1,5 +1,5 @@
 import {randomBytes} from 'node:crypto';
-import {bookLaunches, speechPcm, createSpeechFramer, openaiSpeechStream} from './valet-media.mjs';
+import {bookLaunches, speechPcm, createSpeechFramer, openaiSpeechStream, recordSpeechFile} from './valet-media.mjs';
 import {isIP} from 'node:net';
 import {validateContext, bookPrompt} from './valet-context.mjs';
 import {BOOK_TOOLS_CAP, bookRegistry, createBookChannel} from './valet-book-tools.mjs';
@@ -24,7 +24,7 @@ export function forwardedAddress(req) {
 }
 
 const SPEECH_LEAD_FRAMES = 4;   // 320 ms sent ahead of real time
-export function createPassportConnection({sendUpstream, sendClient, close, now, schedule, cancel, synthesizeSpeech, books = bookRegistry, devices = deviceRegistry}) {
+export function createPassportConnection({sendUpstream, sendClient, close, now, schedule, cancel, synthesizeSpeech, recordSpeech, books = bookRegistry, devices = deviceRegistry}) {
     let phase = 'challenge', connectId, createId, sessionId, ima = false, closed = false;
     let downstreamSequence = 0, upstreamSequence;
     let cancellingOutput = false;
@@ -51,7 +51,7 @@ export function createPassportConnection({sendUpstream, sendClient, close, now, 
             let source = pending.text && synthesizeSpeech ? synthesizeSpeech(pending.text,controller.signal) :
                 speechPcm(frame.payload?.audioBase64, frame.payload?.outputFormat, {signal:controller.signal});
             if (typeof source?.then === 'function') source = [await source];
-            const framer = createSpeechFramer();
+            const framer = createSpeechFramer(), recorded = recordSpeech ? [] : null;
             // Real-time pacing with a few frames of lead, so network jitter does not starve the speaker.
             let started = 0, sent = 0;
             const send = async frames => {
@@ -65,11 +65,13 @@ export function createPassportConnection({sendUpstream, sendClient, close, now, 
                 return true;
             };
             for await (const pcm of source) {
+                recorded?.push(Buffer.from(pcm));
                 if (controller.signal.aborted || closed || !await send(framer.push(pcm))) return;
             }
             if (!await send(framer.flush())) return;
             if (!started) throw Error('Empty speech audio');
             event({type:'done'});
+            if (recorded) recordSpeech({runId: pending.run, text: pending.text, pcm: Buffer.concat(recorded)});
         } catch { event({type:'error', message:'Configure a working Talk TTS provider and ffmpeg on the gateway'}); }
         finally { if (speechJob === controller) speechJob = null; }
     }
@@ -324,7 +326,8 @@ export function createPassportTransport({WebSocket, WebSocketServer, config, max
                 sendUpstream: frame => send(upstream, frame),
                 sendClient: frame => send(downstream, frame),
                 close: stop,
-                ...(speech?.provider === 'openai' ? {synthesizeSpeech:(text,signal)=>openaiSpeechStream(text,speech,{signal})} : {})
+                ...(speech?.provider === 'openai' ? {synthesizeSpeech:(text,signal)=>openaiSpeechStream(text,speech,{signal})} : {}),
+                ...(speech?.recordDir ? {recordSpeech: entry => recordSpeechFile(speech.recordDir, entry)} : {})
             });
             connections.add(stop);
             deadline = setTimeout(() => stop('Passport native device authentication timed out'), 30000);

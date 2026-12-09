@@ -1,6 +1,6 @@
 {
   "id": "ai-passport-openclaw",
-  "name": "AI Passport Agent \u2014 OpenClaw",
+  "name": "AI Passport Agent — OpenClaw",
   "description": "Bounded audio transport using native device authentication and Talk sessions",
   "categories": [
     "infrastructure"
@@ -53,6 +53,14 @@
           },
           "voice": {
             "type": "string"
+          },
+          "instructions": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "recordDir": {
+            "type": "string",
+            "description": "Debug: keep the text and audio of the last 10 answers spoken to devices here"
           }
         }
       }
